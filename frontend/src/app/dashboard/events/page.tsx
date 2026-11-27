@@ -15,8 +15,10 @@ import {
   ChevronRight,
   Trash2,
   RotateCcw,
+  Globe,
 } from "lucide-react";
 import { RetentionModal } from "@/components/events/retention-modal";
+import { RemoteSourceModal } from "@/components/events/remote-source-modal";
 
 export default function EventsPage() {
   const [events, setEvents] = useState<SecurityEvent[]>([]);
@@ -27,6 +29,7 @@ export default function EventsPage() {
   const [protocolFilter, setProtocolFilter] = useState("");
   const [page, setPage] = useState(1);
   const [retentionModalOpen, setRetentionModalOpen] = useState(false);
+  const [remoteSourceModalOpen, setRemoteSourceModalOpen] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [deletingBatch, setDeletingBatch] = useState(false);
 
@@ -269,6 +272,15 @@ export default function EventsPage() {
           </button>
 
           <button
+            onClick={() => setRemoteSourceModalOpen(true)}
+            className="px-3.5 py-2.5 rounded-lg bg-(--background-card) border border-blue-500/40 hover:border-blue-500 text-blue-400 font-mono font-bold text-xs flex items-center gap-2 transition-all cursor-pointer"
+            title="Connect any external server or API and pull logs into SentinelLite"
+          >
+            <Globe className="h-3.5 w-3.5" />
+            Connect Server
+          </button>
+
+          <button
             onClick={handleExportCSV}
             disabled={events.length === 0}
             className="px-3.5 py-2 rounded-lg bg-(--background-card) border border-(--border) hover:border-(--foreground-muted) text-(--foreground) text-xs font-mono flex items-center gap-2 transition-all cursor-pointer disabled:opacity-50"
@@ -503,6 +515,12 @@ export default function EventsPage() {
         isOpen={retentionModalOpen}
         onClose={() => setRetentionModalOpen(false)}
         onSuccess={fetchEvents}
+      />
+
+      <RemoteSourceModal
+        isOpen={remoteSourceModalOpen}
+        onClose={() => setRemoteSourceModalOpen(false)}
+        onIngested={fetchEvents}
       />
     </div>
   );

@@ -14,6 +14,7 @@ from app.api.v1.graph import router as graph_router
 from app.api.v1.incidents import router as incidents_router
 from app.api.v1.investigation import router as investigation_router
 from app.api.v1.recommendations import router as recommendations_router
+from app.api.v1.remote_sources import router as remote_sources_router
 
 api_router = APIRouter()
 
@@ -29,3 +30,4 @@ api_router.include_router(graph_router)
 api_router.include_router(defense_router)
 api_router.include_router(clients_router)
 api_router.include_router(admin_router)
+api_router.include_router(remote_sources_router)

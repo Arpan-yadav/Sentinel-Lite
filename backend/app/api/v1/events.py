@@ -50,11 +50,15 @@ async def seed_authentic_events(
     reset: bool = Query(False, description="If True, clears previous telemetry & incidents before seeding clean baseline"),
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
+    background_tasks: "BackgroundTasks" = None,
 ) -> Any:
-    """Ingest authentic benchmark security events and auto-correlate incidents on demand."""
+    """Ingest authentic benchmark security events and auto-correlate incidents on demand.
+
+    Events are ingested synchronously and committed. ML detection + incident correlation
+    run as a background task so the endpoint returns within Render's 30s timeout window.
+    """
     from pathlib import Path
-    from app.services.detection_service import DetectionService
-    from app.services.incident_service import IncidentService
+    from fastapi import BackgroundTasks as _BT
     from app.models.security_event import SecurityEvent
 
     if reset:
@@ -100,17 +104,30 @@ async def seed_authentic_events(
     inserted, skipped = await EventService.ingest_csv(db, content)
     await db.commit()
 
-    # Run ML detection & correlation on representative sample
-    det_summary = await DetectionService.run_detection(db, limit=300)
-    incidents_created = await IncidentService.correlate_alerts_into_incidents(db)
+    # ML detection + incident correlation run in the background to avoid
+    # hitting Render's 30s proxy timeout. The events are already committed.
+    async def _run_ml_pipeline() -> None:
+        """Background: run detection and cluster alerts into incidents."""
+        try:
+            from app.core.database import async_session
+            from app.services.detection_service import DetectionService
+            from app.services.incident_service import IncidentService
+            async with async_session() as bg_db:
+                await DetectionService.run_detection(bg_db, limit=300)
+                await IncidentService.correlate_alerts_into_incidents(bg_db)
+        except Exception:
+            pass  # Non-fatal; events are already ingested
+
+    import asyncio
+    asyncio.create_task(_run_ml_pipeline())
 
     return {
         "status": "success",
         "events_ingested": inserted,
         "rows_skipped": skipped,
-        "detection_summary": det_summary,
-        "incidents_created": incidents_created,
-        "message": f"Successfully loaded {inserted} events and generated {incidents_created} incidents.",
+        "detection_summary": {"message": "ML detection queued as background task"},
+        "incidents_created": 0,
+        "message": f"Successfully loaded {inserted} events. ML detection & incident correlation running in background.",
     }
 
 

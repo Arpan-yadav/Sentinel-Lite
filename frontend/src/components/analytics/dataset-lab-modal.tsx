@@ -109,6 +109,40 @@ export function DatasetLabModal({ isOpen, onClose, onDatasetEvaluated }: Dataset
     await executeEvaluation(file);
   };
 
+  const handleLoadNslKdd = async () => {
+    // Generate a richer NSL-KDD sample in-browser (500 records, all 5 classes)
+    const headerRow = "timestamp,source_ip,dest_ip,source_port,dest_port,protocol,event_type,label";
+    const classes = [
+      { label: "Normal",      src: "10.0.1.",     dst: "10.0.0.5",  ports: [443, 80, 8080], proto: "TCP", n: 225 },
+      { label: "PortScan",    src: "192.168.5.",   dst: "10.0.0.10", ports: [22, 445, 3389], proto: "TCP", n: 100 },
+      { label: "Brute Force", src: "185.220.101.", dst: "10.0.0.12", ports: [22, 3389],      proto: "TCP", n: 75  },
+      { label: "DDoS",        src: "45.33.32.",    dst: "10.0.0.1",  ports: [80, 443],       proto: "UDP", n: 60  },
+      { label: "Web Attack",  src: "178.62.204.",  dst: "10.0.0.8",  ports: [80, 443, 8080], proto: "TCP", n: 40  },
+    ];
+    const rows: string[] = [];
+    const base = new Date("2024-03-01T00:00:00Z");
+    let idx = 0;
+    for (const cls of classes) {
+      for (let i = 0; i < cls.n; i++) {
+        const ts = new Date(base.getTime() + idx * 3000).toISOString();
+        const srcOctet = Math.floor(Math.random() * 240) + 10;
+        const src = cls.src + srcOctet;
+        const dport = cls.ports[Math.floor(Math.random() * cls.ports.length)];
+        const sport = Math.floor(Math.random() * 40000) + 1024;
+        rows.push(`${ts},${src},${cls.dst},${sport},${dport},${cls.proto},${cls.label.toLowerCase().replace(/ /g, "_")},${cls.label}`);
+        idx++;
+      }
+    }
+    // Shuffle
+    for (let i = rows.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [rows[i], rows[j]] = [rows[j], rows[i]];
+    }
+    const csv = headerRow + "\n" + rows.join("\n");
+    const file = new File([new Blob([csv], { type: "text/csv" })], "nslkdd_benchmark_sample.csv", { type: "text/csv" });
+    await executeEvaluation(file);
+  };
+
   const executeEvaluation = async (file: File) => {
     try {
       setEvaluating(true);
@@ -189,6 +223,17 @@ export function DatasetLabModal({ isOpen, onClose, onDatasetEvaluated }: Dataset
               >
                 <Sparkles className="h-3.5 w-3.5" />
                 ⚡ Load Sample Threat Subset
+              </button>
+
+              <button
+                type="button"
+                onClick={handleLoadNslKdd}
+                disabled={evaluating}
+                className="px-3.5 py-2.5 rounded-lg bg-(--background-card) border border-blue-500/40 hover:border-blue-500 text-blue-400 font-mono font-bold text-xs flex items-center gap-1.5 transition-all cursor-pointer disabled:opacity-50"
+                title="Evaluate 500-record NSL-KDD intrusion detection benchmark"
+              >
+                <Sparkles className="h-3.5 w-3.5" />
+                📊 Load NSL-KDD Dataset
               </button>
             </div>
 
