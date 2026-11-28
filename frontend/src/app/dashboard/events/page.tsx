@@ -182,10 +182,16 @@ export default function EventsPage() {
           text: res.data.message || "Benchmark dataset (12,500 events) is already loaded. Duplicates prevented.",
         });
       } else {
+        const ingested = res.data.events_ingested ?? 0;
+        const incs = res.data.incidents_created ?? 0;
         setUploadMsg({
           type: "success",
-          text: `Benchmark Loaded: Ingested ${res.data.events_ingested.toLocaleString()} authentic events and correlated ${res.data.incidents_created} incidents!`,
+          text: reset
+            ? `Baseline Reset Complete: Restored ${ingested.toLocaleString()} authentic benchmark events. ML detection & incident correlation ${incs > 0 ? `generated ${incs} incidents.` : "running in background — refreshing shortly."}`
+            : `Benchmark Loaded: Ingested ${ingested.toLocaleString()} authentic events. ML detection & incident correlation ${incs > 0 ? `generated ${incs} incidents.` : "running in background — refreshing shortly."}`,
         });
+        setTimeout(() => fetchEvents(), 3500);
+        setTimeout(() => fetchEvents(), 8000);
       }
       setSelectedIds(new Set());
       await fetchEvents();

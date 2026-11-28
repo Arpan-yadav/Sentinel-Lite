@@ -71,7 +71,7 @@ function sentinelLite(options = {}) {
 
       const req = client.request({
         hostname: urlObj.hostname,
-        port: urlObj.port,
+        port: urlObj.port || (urlObj.protocol === 'https:' ? 443 : 80),
         path: urlObj.pathname,
         method: 'POST',
         headers
@@ -112,10 +112,14 @@ function sentinelLite(options = {}) {
       detectedThreat = 'directory_traversal';
     }
 
+    const sourcePort = (req.socket && req.socket.remotePort) ? req.socket.remotePort : 0;
+
     if (detectedThreat && enableActiveBlocking) {
       dispatchEvent({
+        timestamp: new Date().toISOString(),
         source_ip: clientIp,
         dest_ip: serverAssetIp,
+        source_port: sourcePort,
         dest_port: 443,
         protocol: 'TCP',
         event_type: detectedThreat,
@@ -137,8 +141,10 @@ function sentinelLite(options = {}) {
       }
 
       dispatchEvent({
+        timestamp: new Date().toISOString(),
         source_ip: clientIp,
         dest_ip: serverAssetIp,
+        source_port: sourcePort,
         dest_port: 443,
         protocol: 'TCP',
         event_type: eventType,

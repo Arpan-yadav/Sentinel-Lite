@@ -1,19 +1,19 @@
 """Pydantic schemas for security events."""
 
-from datetime import datetime
+from datetime import datetime, timezone
 from uuid import UUID
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 
 class SecurityEventCreate(BaseModel):
-    """Schema for creating a security event."""
-    timestamp: datetime
+    """Schema for creating a security event (supports minimal payloads from external SDKs)."""
+    timestamp: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
     source_ip: str
-    dest_ip: str
-    source_port: int
-    dest_port: int
-    protocol: str
+    dest_ip: str = "0.0.0.0"
+    source_port: int = 0
+    dest_port: int = 80
+    protocol: str = "TCP"
     event_type: str
     raw_data: dict | None = None
     asset_id: UUID | None = None

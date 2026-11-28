@@ -388,13 +388,12 @@ async def test_sensor_token_sdk_ingest_and_remote_connector_e2e(tmp_path, monkey
             sensor_headers = {"Authorization": f"Bearer {sensor_token}"}
 
             # 2. Simulate external website SDK pushing a Web Attack SQLi log using the sensor token
+            # (also verifies minimal SDK payload without explicit timestamp/source_port works cleanly)
             ev_resp = await client.post(
                 "/api/v1/events/",
                 json={
-                    "timestamp": "2026-11-28T12:05:00Z",
                     "source_ip": "178.62.204.19",
                     "dest_ip": "10.0.0.10",
-                    "source_port": 54321,
                     "dest_port": 443,
                     "protocol": "TCP",
                     "event_type": "sql_injection_attempt",

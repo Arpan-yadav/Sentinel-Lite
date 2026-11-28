@@ -21,6 +21,7 @@ Usage in any FastAPI / Starlette app:
 from __future__ import annotations
 
 import asyncio
+from datetime import datetime, timezone
 import logging
 import re
 import time
@@ -151,13 +152,17 @@ class SentinelLiteMiddleware(BaseHTTPMiddleware):
         elif TRAVERSAL_PATTERN.search(raw_url):
             detected_threat = "directory_traversal"
 
+        source_port = int(request.client.port) if (request.client and getattr(request.client, "port", None)) else 0
+
         # If malicious exploit probe detected, block immediately
         if detected_threat and self.enable_active_blocking:
             logger.warning(f"[SentinelLite Threat Blocked] {detected_threat} from {client_ip} on {path}")
             # Stream alert to SentinelLite
             self.client.dispatch_event({
+                "timestamp": datetime.now(timezone.utc).isoformat(),
                 "source_ip": client_ip,
                 "dest_ip": self.server_asset_ip,
+                "source_port": source_port,
                 "dest_port": 443,
                 "protocol": "TCP",
                 "event_type": detected_threat,
@@ -182,8 +187,10 @@ class SentinelLiteMiddleware(BaseHTTPMiddleware):
                 event_type = "http_auth_failure"
 
             self.client.dispatch_event({
+                "timestamp": datetime.now(timezone.utc).isoformat(),
                 "source_ip": client_ip,
                 "dest_ip": self.server_asset_ip,
+                "source_port": source_port,
                 "dest_port": 443,
                 "protocol": "TCP",
                 "event_type": event_type,
@@ -198,8 +205,10 @@ class SentinelLiteMiddleware(BaseHTTPMiddleware):
         except Exception as exc:
             duration = round(time.time() - start_time, 4)
             self.client.dispatch_event({
+                "timestamp": datetime.now(timezone.utc).isoformat(),
                 "source_ip": client_ip,
                 "dest_ip": self.server_asset_ip,
+                "source_port": source_port,
                 "dest_port": 443,
                 "protocol": "TCP",
                 "event_type": "server_exception_anomaly",
