@@ -3,6 +3,7 @@
 import { useEffect, useState, useCallback } from "react";
 import { api } from "@/lib/api";
 import {
+  Activity,
   CheckCircle2,
   Copy,
   Globe,
@@ -24,6 +25,13 @@ interface BlockRule {
   hits_blocked?: number;
 }
 
+interface EnforcementTestResult {
+  tested_ip: string;
+  http_status: number;
+  blocked: boolean;
+  message: string;
+}
+
 export default function DefensePage() {
   const [rules, setRules] = useState<BlockRule[]>([]);
   const [loading, setLoading] = useState(true);
@@ -32,8 +40,29 @@ export default function DefensePage() {
   const [newSeverity, setNewSeverity] = useState("critical");
   const [adding, setAdding] = useState(false);
   const [actionMsg, setActionMsg] = useState<string | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [probeIp, setProbeIp] = useState("");
+  const [probing, setProbing] = useState(false);
+  const [probeResult, setProbeResult] = useState<EnforcementTestResult | null>(null);
   const [activeSdkTab, setActiveSdkTab] = useState<"python" | "node">("python");
   const [copiedSdk, setCopiedSdk] = useState(false);
+  const [sensorToken, setSensorToken] = useState<string>("YOUR_SENSOR_TOKEN");
+  const [generatingToken, setGeneratingToken] = useState(false);
+
+  const handleGenerateSensorToken = async () => {
+    try {
+      setGeneratingToken(true);
+      setErrorMsg(null);
+      const res = await api.get<{ sensor_token: string; expires_in_days: number }>("/defense/sensor-token");
+      setSensorToken(res.data.sensor_token);
+      setActionMsg(`Generated 90-day signed sensor token and embedded it into your SDK snippet below.`);
+      setTimeout(() => setActionMsg(null), 5000);
+    } catch {
+      setErrorMsg("Failed to generate sensor token.");
+    } finally {
+      setGeneratingToken(false);
+    }
+  };
 
   const fetchBlocklist = useCallback(async () => {
     try {
@@ -57,19 +86,22 @@ export default function DefensePage() {
 
     try {
       setAdding(true);
+      setErrorMsg(null);
       await api.post("/defense/block", {
         ip: newIp.trim(),
         reason: newReason.trim() || "Manual SOC boundary containment",
         severity: newSeverity,
         duration_hours: 168,
       });
-      setActionMsg(`Active defense rule applied: IP ${newIp} blocked on all edge boundaries.`);
+      setActionMsg(`Active defense rule persisted in DB: IP ${newIp.trim()} is now blocked with HTTP 403 enforcement.`);
+      setProbeIp(newIp.trim());
       setNewIp("");
       setNewReason("");
       await fetchBlocklist();
-      setTimeout(() => setActionMsg(null), 4000);
-    } catch (err) {
-      console.error("Failed to block IP:", err);
+      setTimeout(() => setActionMsg(null), 5000);
+    } catch (err: unknown) {
+      const msg = (err as { response?: { data?: { detail?: string } } })?.response?.data?.detail;
+      setErrorMsg(msg || "Failed to add IP block rule.");
     } finally {
       setAdding(false);
     }
@@ -77,12 +109,32 @@ export default function DefensePage() {
 
   const handleUnblock = async (ip: string) => {
     try {
+      setErrorMsg(null);
       await api.delete(`/defense/unblock/${ip}`);
-      setActionMsg(`Perimeter rule revoked: IP ${ip} removed from blocklist.`);
+      setActionMsg(`Perimeter rule revoked from DB: IP ${ip} removed from blocklist.`);
       await fetchBlocklist();
-      setTimeout(() => setActionMsg(null), 4000);
-    } catch (err) {
-      console.error("Failed to unblock IP:", err);
+      setTimeout(() => setActionMsg(null), 5000);
+    } catch (err: unknown) {
+      const msg = (err as { response?: { data?: { detail?: string } } })?.response?.data?.detail;
+      setErrorMsg(msg || "Failed to unblock IP.");
+    }
+  };
+
+  const handleTestEnforcement = async (ipToTest: string) => {
+    if (!ipToTest.trim()) return;
+    try {
+      setProbing(true);
+      setErrorMsg(null);
+      const res = await api.post<EnforcementTestResult>("/defense/test-enforcement", {
+        ip: ipToTest.trim(),
+      });
+      setProbeResult(res.data);
+      await fetchBlocklist();
+    } catch (err: unknown) {
+      const msg = (err as { response?: { data?: { detail?: string } } })?.response?.data?.detail;
+      setErrorMsg(msg || "Failed to run enforcement probe.");
+    } finally {
+      setProbing(false);
     }
   };
 
@@ -94,6 +146,7 @@ app = FastAPI()
 app.add_middleware(
     SentinelLiteMiddleware,
     sentinellite_url="${process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000/api/v1'}",
+    api_key="${sensorToken}",
     enable_active_blocking=True,
     server_asset_ip="10.0.0.10"
 )`;
@@ -105,6 +158,7 @@ const { sentinelLite } = require('./sentinellite');
 const app = express();
 app.use(sentinelLite({
   apiUrl: '${process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000/api/v1'}',
+  apiKey: '${sensorToken}',
   enableActiveBlocking: true
 }));`;
 
@@ -140,6 +194,12 @@ app.use(sentinelLite({
         <div className="p-3.5 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 text-xs font-mono flex items-center gap-2">
           <CheckCircle2 className="h-4 w-4 shrink-0" />
           <span>{actionMsg}</span>
+        </div>
+      )}
+
+      {errorMsg && (
+        <div className="p-3.5 rounded-xl bg-red-500/10 border border-red-500/30 text-red-400 text-xs font-mono">
+          {errorMsg}
         </div>
       )}
 
@@ -263,13 +323,23 @@ app.use(sentinelLite({
                         {rule.hits_blocked?.toLocaleString() || 0}
                       </td>
                       <td className="px-4 py-3 text-right whitespace-nowrap">
-                        <button
-                          onClick={() => handleUnblock(rule.ip)}
-                          className="px-2.5 py-1 rounded bg-(--background-muted) hover:bg-red-500/10 hover:text-red-400 text-(--foreground-muted) text-[11px] inline-flex items-center gap-1 transition-colors cursor-pointer"
-                          title="Revoke block rule"
-                        >
-                          <Unlock className="h-3 w-3" /> Unblock
-                        </button>
+                        <div className="inline-flex items-center gap-2">
+                          <button
+                            onClick={() => handleTestEnforcement(rule.ip)}
+                            disabled={probing}
+                            className="px-2.5 py-1 rounded bg-blue-500/10 hover:bg-blue-500/20 text-blue-400 border border-blue-500/20 text-[11px] inline-flex items-center gap-1 transition-colors cursor-pointer"
+                            title="Send a live HTTP request as this IP through SentinelLite middleware"
+                          >
+                            <Activity className="h-3 w-3" /> Test Block
+                          </button>
+                          <button
+                            onClick={() => handleUnblock(rule.ip)}
+                            className="px-2.5 py-1 rounded bg-(--background-muted) hover:bg-red-500/10 hover:text-red-400 text-(--foreground-muted) text-[11px] inline-flex items-center gap-1 transition-colors cursor-pointer"
+                            title="Revoke block rule"
+                          >
+                            <Unlock className="h-3 w-3" /> Unblock
+                          </button>
+                        </div>
                       </td>
                     </tr>
                   ))
@@ -278,6 +348,56 @@ app.use(sentinelLite({
             </table>
           </div>
         </div>
+      </div>
+
+      {/* Live Perimeter Block Enforcement Verification Probe */}
+      <div className="p-6 rounded-2xl bg-(--background-card) border border-(--border) space-y-4 shadow-xs">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <h3 className="text-xs font-mono uppercase font-bold text-(--foreground) tracking-wider flex items-center gap-2">
+              <Activity className="h-4 w-4 text-blue-400" />
+              Verify Live Perimeter Enforcement (Real HTTP 403 Middleware Probe)
+            </h3>
+            <p className="text-xs text-(--foreground-muted) mt-0.5">
+              Sends an actual HTTP GET through SentinelLite&apos;s perimeter middleware impersonating any IP to prove blocking works and observe &ldquo;Hits Blocked&rdquo; increment in PostgreSQL.
+            </p>
+          </div>
+          <div className="flex items-center gap-2">
+            <input
+              type="text"
+              placeholder="IP to test (e.g. 45.138.16.74)"
+              value={probeIp}
+              onChange={(e) => setProbeIp(e.target.value)}
+              className="px-3 py-2 rounded-lg bg-(--background-muted) border border-(--border) focus:border-blue-500 focus:outline-none text-xs font-mono text-(--foreground)"
+            />
+            <button
+              type="button"
+              onClick={() => handleTestEnforcement(probeIp)}
+              disabled={probing || !probeIp.trim()}
+              className="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
+            >
+              <Activity className="h-3.5 w-3.5" />
+              {probing ? "Probing..." : "Run Live Probe"}
+            </button>
+          </div>
+        </div>
+
+        {probeResult && (
+          <div
+            className={`p-3.5 rounded-xl border text-xs font-mono flex items-center justify-between ${
+              probeResult.blocked
+                ? "bg-emerald-500/10 border-emerald-500/30 text-emerald-400"
+                : "bg-amber-500/10 border-amber-500/30 text-amber-400"
+            }`}
+          >
+            <span>
+              <strong>HTTP {probeResult.http_status}</strong> — {probeResult.message}
+            </span>
+            <span className="px-2 py-0.5 rounded bg-black/20 text-[10px] uppercase font-bold">
+              {probeResult.blocked ? "BLOCKED (403 DROP)" : "PASSED"}
+            </span>
+          </div>
+        )}
       </div>
 
       {/* Universal Website & Server Integration Hub */}
@@ -294,6 +414,15 @@ app.use(sentinelLite({
           </div>
 
           <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={handleGenerateSensorToken}
+              disabled={generatingToken}
+              className="px-3 py-1.5 rounded-lg bg-emerald-500/10 hover:bg-emerald-500/20 border border-emerald-500/30 text-emerald-400 text-xs font-mono font-bold transition-colors cursor-pointer disabled:opacity-50"
+              title="Generate a signed 90-day JWT sensor key for external website log ingestion"
+            >
+              {generatingToken ? "Generating..." : "Generate Sensor Token"}
+            </button>
             <div className="flex items-center gap-1 p-1 rounded-lg bg-(--background-muted) border border-(--border) text-xs font-mono">
               <button
                 onClick={() => setActiveSdkTab("python")}

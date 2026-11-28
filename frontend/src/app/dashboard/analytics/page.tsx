@@ -325,9 +325,12 @@ export default function AnalyticsPage() {
               className="w-full px-3 py-2 rounded-lg bg-(--background) border border-emerald-500/40 text-emerald-500 font-bold focus:outline-none"
             >
               <option value="benchmark">CICIDS2017 Benchmark (12.5k)</option>
-              <option value="ddos">DDoS Floods Slice (4.5k)</option>
-              <option value="web_attack">Web Attack Slice (2.1k)</option>
-              <option value="portscan">PortScan Slice (3.2k)</option>
+              <option value="nslkdd">NSL-KDD Benchmark (1.5k)</option>
+              <option value="live_db">Live DB Telemetry (Ingested)</option>
+              <option value="ddos">DDoS Floods Slice</option>
+              <option value="brute_force">Brute Force Slice</option>
+              <option value="web_attack">Web Attack Slice</option>
+              <option value="portscan">PortScan Slice</option>
             </select>
           </div>
 
@@ -415,35 +418,35 @@ export default function AnalyticsPage() {
           <div className="p-3 rounded-xl bg-(--background-muted) border border-(--border)">
             <span className="text-[10px] text-(--foreground-muted) uppercase">Active Flow Samples</span>
             <div className="text-lg font-bold text-(--foreground) mt-0.5">{filteredData.length} / {telemetry.length}</div>
-            <div className="text-[10px] text-emerald-500 truncate font-semibold">
-              {datasetMetrics?.dataset_name ? "Dynamic Slice" : "CICIDS2017"}
+            <div className="text-[10px] text-emerald-500 truncate font-semibold" title={datasetMetrics?.dataset_name}>
+              {datasetMetrics?.dataset_name || "Loading..."}
             </div>
           </div>
           <div className="p-3 rounded-xl bg-(--background-muted) border border-(--border)">
             <span className="text-[10px] text-(--foreground-muted) uppercase">Model Accuracy</span>
             <div className="text-lg font-bold text-emerald-400 mt-0.5">
-              {datasetMetrics?.accuracy_pct ? `${datasetMetrics.accuracy_pct}%` : "99.82%"}
+              {datasetMetrics?.accuracy_pct !== undefined ? `${datasetMetrics.accuracy_pct}%` : "..."}
             </div>
-            <div className="text-[10px] text-(--foreground-muted)">FPR: {datasetMetrics?.fpr_pct ?? 0.18}%</div>
+            <div className="text-[10px] text-(--foreground-muted)">FPR: {datasetMetrics?.fpr_pct ?? "..."}%</div>
           </div>
           <div className="p-3 rounded-xl bg-(--background-muted) border border-(--border)">
             <span className="text-[10px] text-(--foreground-muted) uppercase">Model Precision</span>
             <div className="text-lg font-bold text-blue-400 mt-0.5">
-              {datasetMetrics?.precision_pct ? `${datasetMetrics.precision_pct}%` : "99.78%"}
+              {datasetMetrics?.precision_pct !== undefined ? `${datasetMetrics.precision_pct}%` : "..."}
             </div>
             <div className="text-[10px] text-(--foreground-muted)">TP / (TP + FP)</div>
           </div>
           <div className="p-3 rounded-xl bg-(--background-muted) border border-(--border)">
             <span className="text-[10px] text-(--foreground-muted) uppercase">Model Recall (Sens.)</span>
             <div className="text-lg font-bold text-teal-400 mt-0.5">
-              {datasetMetrics?.recall_pct ? `${datasetMetrics.recall_pct}%` : "99.85%"}
+              {datasetMetrics?.recall_pct !== undefined ? `${datasetMetrics.recall_pct}%` : "..."}
             </div>
             <div className="text-[10px] text-(--foreground-muted)">TP / (TP + FN)</div>
           </div>
           <div className="p-3 rounded-xl bg-(--background-muted) border border-(--border)">
             <span className="text-[10px] text-(--foreground-muted) uppercase">Balanced F1-Score</span>
             <div className="text-lg font-bold text-purple-400 mt-0.5">
-              {datasetMetrics?.f1_score_pct ? `${datasetMetrics.f1_score_pct}%` : "99.81%"}
+              {datasetMetrics?.f1_score_pct !== undefined ? `${datasetMetrics.f1_score_pct}%` : "..."}
             </div>
             <div className="text-[10px] text-purple-400 font-semibold">Harmonic Mean</div>
           </div>
@@ -613,9 +616,9 @@ export default function AnalyticsPage() {
           <div className="p-4 rounded-xl bg-(--background-muted) border border-(--border) space-y-1">
             <div className="text-[11px] font-mono text-(--foreground-muted) uppercase">Supervised Classifier</div>
             <div className="text-sm font-bold text-(--foreground)">XGBoost (multi:softprob)</div>
-            <div className="text-xs text-emerald-600 dark:text-emerald-400 font-mono">Accuracy: 99.80% | F1: 99.78%</div>
+            <div className="text-xs text-emerald-600 dark:text-emerald-400 font-mono">Accuracy: 99.79% | Macro F1: 99.77%</div>
             <p className="text-[11px] text-(--foreground-muted) pt-1 font-mono">
-              Classifies brute force, port scan, DDoS floods, and web application attacks on the authentic CICIDS2017 benchmark.
+              Evaluated on 2,370 deduplicated CICIDS2017 held-out flows (ROC-AUC: 0.999996).
             </p>
           </div>
 

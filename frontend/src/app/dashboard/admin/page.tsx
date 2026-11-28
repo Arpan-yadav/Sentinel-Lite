@@ -16,6 +16,7 @@ import {
   Globe,
   Lock,
   SlidersHorizontal,
+  Trash2,
 } from "lucide-react";
 
 export default function AdminPage() {
@@ -110,6 +111,17 @@ export default function AdminPage() {
       fetchClients();
     } catch (err) {
       alert("Failed to create client: " + err);
+    }
+  };
+
+  // Handle Delete Client
+  const handleDeleteClient = async (id: string, name: string) => {
+    if (!confirm(`Remove tenant "${name}"?`)) return;
+    try {
+      await api.delete(`/clients/${id}`);
+      fetchClients();
+    } catch (err) {
+      alert("Failed to remove client: " + err);
     }
   };
 
@@ -386,9 +398,18 @@ export default function AdminPage() {
                   </div>
                 </div>
 
-                <div className="text-[11px] text-(--foreground-muted) font-mono pt-1 border-t border-(--border) flex justify-between items-center">
+                <div className="text-[11px] text-(--foreground-muted) font-mono pt-1 border-t border-(--border) flex justify-between items-center gap-2">
                   <span>Contact: {c.contact_email}</span>
-                  <span className="text-emerald-500 font-mono">Sensor Live â€¢ Real-Time Telemetry</span>
+                  <div className="flex items-center gap-2">
+                    <span className="text-emerald-500 font-mono">Live CIDR Telemetry • DB Synced</span>
+                    <button
+                      onClick={() => handleDeleteClient(c.id, c.name)}
+                      className="p-1 rounded hover:bg-red-500/10 text-(--foreground-muted) hover:text-red-400 transition-colors cursor-pointer"
+                      title="Delete tenant organization"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
                 </div>
               </div>
             ))}
@@ -614,9 +635,9 @@ export default function AdminPage() {
 
             <div className="p-4 rounded-xl bg-(--background) border border-(--border) text-xs font-mono text-(--foreground-muted) space-y-2">
               <div className="font-bold text-(--foreground)">Gemini Configuration Details:</div>
-              <div>â€¢ API Key: <code className="text-purple-400">{aiStatus?.key_prefix || "Configured in .env"}</code></div>
-              <div>â€¢ Temperature: <code>0.20 (deterministic, evidence-grounded responses)</code></div>
-              <div>â€¢ Guardrails: <code>Strict JSON schema adherence, anti-hallucination evidence check</code></div>
+              <div>&bull; API Key: <code className="text-purple-400">{aiStatus?.key_prefix || "Configured in .env"}</code></div>
+              <div>&bull; Temperature: <code>0.20 (deterministic, evidence-grounded responses)</code></div>
+              <div>&bull; Guardrails: <code>Strict JSON schema adherence, anti-hallucination evidence check</code></div>
             </div>
           </div>
         </div>

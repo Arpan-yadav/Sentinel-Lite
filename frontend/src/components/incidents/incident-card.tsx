@@ -21,9 +21,9 @@ export function IncidentCard({ incident }: { incident: Incident }) {
             RISK:{" "}
             <span
               className={`font-bold ${
-                incident.risk_score > 75
+                incident.risk_score >= 80
                   ? "text-red-400"
-                  : incident.risk_score > 50
+                  : incident.risk_score >= 60
                   ? "text-amber-400"
                   : "text-emerald-400"
               }`}

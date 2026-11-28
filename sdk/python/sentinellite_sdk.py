@@ -57,9 +57,12 @@ class SentinelLiteClient:
             return
 
         try:
+            headers = {"User-Agent": "SentinelLite-Agent/1.0", "Accept": "application/json"}
+            if self.api_key:
+                headers["Authorization"] = f"Bearer {self.api_key}"
             req = urllib.request.Request(
                 f"{self.api_url}/defense/blocklist",
-                headers={"User-Agent": "SentinelLite-Agent/1.0", "Accept": "application/json"},
+                headers=headers,
             )
             with urllib.request.urlopen(req, timeout=3) as resp:
                 data = json.loads(resp.read().decode("utf-8"))
@@ -79,13 +82,16 @@ class SentinelLiteClient:
         def _post():
             try:
                 data_bytes = json.dumps(event_payload).encode("utf-8")
+                headers = {
+                    "Content-Type": "application/json",
+                    "User-Agent": "SentinelLite-Agent/1.0",
+                }
+                if self.api_key:
+                    headers["Authorization"] = f"Bearer {self.api_key}"
                 req = urllib.request.Request(
                     f"{self.api_url}/events/",
                     data=data_bytes,
-                    headers={
-                        "Content-Type": "application/json",
-                        "User-Agent": "SentinelLite-Agent/1.0",
-                    },
+                    headers=headers,
                     method="POST",
                 )
                 with urllib.request.urlopen(req, timeout=3) as resp:
@@ -93,8 +99,12 @@ class SentinelLiteClient:
             except Exception as e:
                 logger.debug(f"[SentinelLite] Telemetry send notice: {e}")
 
-        # Fire and forget asynchronously
-        asyncio.get_event_loop().run_in_executor(None, _post)
+        # Fire and forget asynchronously using running loop when inside async handler
+        try:
+            loop = asyncio.get_running_loop()
+            loop.run_in_executor(None, _post)
+        except RuntimeError:
+            _post()
 
 
 class SentinelLiteMiddleware(BaseHTTPMiddleware):
@@ -114,7 +124,8 @@ class SentinelLiteMiddleware(BaseHTTPMiddleware):
         self.server_asset_ip = server_asset_ip
 
     async def dispatch(self, request: Request, call_next: Callable) -> Response:
-        client_ip = request.client.host if request.client else "127.0.0.1"
+        xff = request.headers.get("x-forwarded-for", "").split(",")[0].strip()
+        client_ip = xff or (request.client.host if request.client else "127.0.0.1")
 
         # 1. Active Defense: Check if IP is in SentinelLite perimeter blocklist
         if self.enable_active_blocking and self.client.is_ip_blocked(client_ip):

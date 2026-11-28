@@ -21,10 +21,11 @@ from sentinellite_sdk import SentinelLiteMiddleware
 
 app = FastAPI(title="My Corporate Web App")
 
-# Add SentinelLite as first middleware
+# Add SentinelLite as first middleware (generate your api_key in Active Defense -> Generate Sensor Token)
 app.add_middleware(
     SentinelLiteMiddleware,
     sentinellite_url="http://localhost:8000/api/v1",  # Or your Render backend URL
+    api_key="your-signed-sensor-token",
     enable_active_blocking=True,
     server_asset_ip="10.0.0.10"
 )
@@ -48,9 +49,10 @@ const { sentinelLite } = require('./sentinellite');
 
 const app = express();
 
-// Protect with SentinelLite
+// Protect with SentinelLite (generate your apiKey in Active Defense -> Generate Sensor Token)
 app.use(sentinelLite({
   apiUrl: 'http://localhost:8000/api/v1',  // Or your Render backend URL
+  apiKey: 'your-signed-sensor-token',
   enableActiveBlocking: true,
   serverAssetIp: '10.0.0.10'
 }));

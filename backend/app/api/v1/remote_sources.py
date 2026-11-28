@@ -525,7 +525,10 @@ async def fetch_and_ingest_remote_logs(
     # ---- 5. Ingest into DB ----
     from sqlalchemy import insert
     from app.models.security_event import SecurityEvent
+    from app.services.detection_service import DetectionService
+    from app.services.incident_service import IncidentService
 
+    inserted_ids: List[uuid.UUID] = [ev["id"] for ev in mapped_events]
     inserted_count = 0
     chunk_size = 500
     for i in range(0, len(mapped_events), chunk_size):
@@ -535,20 +538,31 @@ async def fetch_and_ingest_remote_logs(
     await db.flush()
     await db.commit()
 
-    # Run ML detection asynchronously (non-blocking)
-    async def _bg_detect() -> None:
-        try:
-            from app.core.database import async_session
-            from app.services.detection_service import DetectionService
-            from app.services.incident_service import IncidentService
-            async with async_session() as bg_db:
-                await DetectionService.run_detection(bg_db, limit=min(inserted_count, 300))
-                await IncidentService.correlate_alerts_into_incidents(bg_db)
-        except Exception:
-            pass
+    # Run ML detection & incident correlation directly for small/medium batches (<= 500),
+    # or asynchronously for huge batches so newly pulled server logs surface alerts right away.
+    alerts_created = 0
+    incidents_created = 0
+    if inserted_count <= 500:
+        det_res = await DetectionService.run_detection(db, limit=inserted_count, event_ids=inserted_ids)
+        alerts_created = int(det_res.get("alerts_created", 0))
+        if alerts_created > 0:
+            incidents_created = await IncidentService.correlate_alerts_into_incidents(db)
+    else:
+        async def _bg_detect() -> None:
+            try:
+                from app.core.database import async_session
+                async with async_session() as bg_db:
+                    await DetectionService.run_detection(
+                        bg_db,
+                        limit=min(inserted_count, 500),
+                        event_ids=inserted_ids[:500],
+                    )
+                    await IncidentService.correlate_alerts_into_incidents(bg_db)
+            except Exception:
+                pass
 
-    import asyncio
-    asyncio.create_task(_bg_detect())
+        import asyncio
+        asyncio.create_task(_bg_detect())
 
     return {
         "status": "ingested",
@@ -557,11 +571,17 @@ async def fetch_and_ingest_remote_logs(
         "preview_only": False,
         "ingested": True,
         "events_inserted": inserted_count,
+        "alerts_created": alerts_created,
+        "incidents_created": incidents_created,
         "summary": summary,
         "sample_records": preview,
         "message": (
             f"Successfully fetched and ingested {inserted_count} remote log events from {req.url}. "
-            "ML detection running in the background."
+            + (
+                f"Detected {alerts_created} alert(s) and correlated {incidents_created} incident(s)."
+                if inserted_count <= 500
+                else "ML detection running in the background."
+            )
         ),
     }
 

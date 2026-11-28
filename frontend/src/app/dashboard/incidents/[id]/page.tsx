@@ -214,9 +214,9 @@ export default function IncidentDetailPage({ params }: { params: Promise<{ id: s
               <div className="text-[10px] font-mono text-(--foreground-muted) uppercase">Risk Score</div>
               <div
                 className={`text-2xl font-bold font-mono ${
-                  incident.risk_score > 75
+                  incident.risk_score >= 80
                     ? "text-red-500 dark:text-red-400"
-                    : incident.risk_score > 50
+                    : incident.risk_score >= 60
                     ? "text-amber-500 dark:text-amber-400"
                     : "text-emerald-500 dark:text-emerald-400"
                 }`}

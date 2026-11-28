@@ -69,6 +69,7 @@ export function IncidentTKGGraph({ incidentId }: { incidentId: string }) {
   const [containing, setContaining] = useState(false);
   const [revoking, setRevoking] = useState(false);
   const [containSuccess, setContainSuccess] = useState<string | null>(null);
+  const [containError, setContainError] = useState<string | null>(null);
   const [copiedCode, setCopiedCode] = useState(false);
 
   const fetchTkg = useCallback(async () => {
@@ -91,11 +92,13 @@ export function IncidentTKGGraph({ incidentId }: { incidentId: string }) {
     try {
       setContaining(true);
       setContainSuccess(null);
+      setContainError(null);
       const res = await api.post(`/defense/contain-incident/${incidentId}`);
       setContainSuccess(res.data.message || "Threat contained at perimeter firewall.");
       await fetchTkg();
-    } catch {
-      setContainSuccess("Containment signal dispatched to perimeter firewall boundary.");
+    } catch (err: unknown) {
+      const msg = (err as { response?: { data?: { detail?: string } } })?.response?.data?.detail;
+      setContainError(msg || "Containment request failed on backend. Verify permissions or backend health.");
     } finally {
       setContaining(false);
     }
@@ -105,11 +108,13 @@ export function IncidentTKGGraph({ incidentId }: { incidentId: string }) {
     if (!tkg?.chokepoint?.attacker_ip) return;
     try {
       setRevoking(true);
+      setContainError(null);
       await api.delete(`/defense/unblock/${tkg.chokepoint.attacker_ip}`);
       setContainSuccess(null);
       await fetchTkg();
-    } catch (err) {
-      console.error("Failed to revoke containment:", err);
+    } catch (err: unknown) {
+      const msg = (err as { response?: { data?: { detail?: string } } })?.response?.data?.detail;
+      setContainError(msg || "Failed to remove IP from active blocklist.");
     } finally {
       setRevoking(false);
     }
@@ -167,6 +172,12 @@ export function IncidentTKGGraph({ incidentId }: { incidentId: string }) {
           {containing ? "Applying Rule..." : "Sever Attack Path at Chokepoint"}
         </button>
       </div>
+
+      {containError && (
+        <div className="p-3.5 rounded-xl bg-red-500/10 border border-red-500/30 text-red-400 text-xs font-mono">
+          {containError}
+        </div>
+      )}
 
       {containSuccess && (
         <div className="p-3.5 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 text-xs font-mono flex items-center justify-between flex-wrap gap-2">

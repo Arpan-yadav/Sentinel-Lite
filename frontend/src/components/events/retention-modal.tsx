@@ -255,7 +255,7 @@ export function RetentionModal({ isOpen, onClose, onSuccess }: RetentionModalPro
               className="px-3 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs flex items-center gap-1.5 transition-all cursor-pointer disabled:opacity-50"
             >
               <Clock className={`h-3.5 w-3.5 ${processing ? "animate-spin" : ""}`} />
-              Run 7d Cleanup
+              Run {retentionDays}d Cleanup
             </button>
           </div>
 

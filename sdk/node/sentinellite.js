@@ -24,6 +24,7 @@ const TRAVERSAL_REGEX = /(\.\.\/|\.\.\\|\/etc\/passwd|win\.ini)/i;
 
 function sentinelLite(options = {}) {
   const apiUrl = (options.apiUrl || 'http://localhost:8000/api/v1').replace(/\/$/, '');
+  const apiKey = options.apiKey || '';
   const enableActiveBlocking = options.enableActiveBlocking !== false;
   const serverAssetIp = options.serverAssetIp || '10.0.0.10';
 
@@ -38,7 +39,9 @@ function sentinelLite(options = {}) {
 
     try {
       const client = apiUrl.startsWith('https') ? https : http;
-      client.get(`${apiUrl}/defense/blocklist`, (res) => {
+      const headers = { 'Accept': 'application/json', 'User-Agent': 'SentinelLite-Node-Agent/1.0' };
+      if (apiKey) headers['Authorization'] = `Bearer ${apiKey}`;
+      client.get(`${apiUrl}/defense/blocklist`, { headers }, (res) => {
         let raw = '';
         res.on('data', chunk => raw += chunk);
         res.on('end', () => {
@@ -59,17 +62,19 @@ function sentinelLite(options = {}) {
       const client = apiUrl.startsWith('https') ? https : http;
       const urlObj = new URL(`${apiUrl}/events/`);
       const body = JSON.stringify(payload);
+      const headers = {
+        'Content-Type': 'application/json',
+        'Content-Length': Buffer.byteLength(body),
+        'User-Agent': 'SentinelLite-Node-Agent/1.0'
+      };
+      if (apiKey) headers['Authorization'] = `Bearer ${apiKey}`;
 
       const req = client.request({
         hostname: urlObj.hostname,
         port: urlObj.port,
         path: urlObj.pathname,
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Content-Length': Buffer.byteLength(body),
-          'User-Agent': 'SentinelLite-Node-Agent/1.0'
-        }
+        headers
       });
       req.on('error', () => {});
       req.write(body);
@@ -80,7 +85,11 @@ function sentinelLite(options = {}) {
   // Express middleware function
   return function (req, res, next) {
     syncBlocklist();
-    const clientIp = req.headers['x-forwarded-for'] || req.socket.remoteAddress || '127.0.0.1';
+    const xff = req.headers['x-forwarded-for'];
+    const forwardedIp = Array.isArray(xff)
+      ? xff[0]
+      : (typeof xff === 'string' ? xff.split(',')[0].trim() : '');
+    const clientIp = forwardedIp || req.socket.remoteAddress || '127.0.0.1';
 
     // 1. Check perimeter blocklist
     if (enableActiveBlocking && blockedIps.has(clientIp)) {

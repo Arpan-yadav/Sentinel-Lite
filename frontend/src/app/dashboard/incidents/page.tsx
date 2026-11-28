@@ -164,9 +164,9 @@ export default function IncidentsPage() {
             className="w-full px-3 py-2 rounded-lg bg-(--background-muted) border border-(--border) text-xs text-(--foreground) font-mono focus:outline-none focus:border-emerald-500 cursor-pointer"
           >
             <option value="">All Severities</option>
-            <option value="critical">Critical (Risk &gt; 75)</option>
-            <option value="high">High (Risk 60-75)</option>
-            <option value="medium">Medium (Risk 35-60)</option>
+            <option value="critical">Critical (Risk &gt;= 80)</option>
+            <option value="high">High (Risk 60-79)</option>
+            <option value="medium">Medium (Risk 35-59)</option>
             <option value="low">Low (Risk &lt; 35)</option>
           </select>
         </div>
@@ -242,9 +242,9 @@ export default function IncidentsPage() {
                       <td className="px-5 py-4 font-mono font-bold whitespace-nowrap">
                         <span
                           className={
-                            inc.risk_score > 75
+                            inc.risk_score >= 80
                               ? "text-red-500 dark:text-red-400"
-                              : inc.risk_score > 50
+                              : inc.risk_score >= 60
                               ? "text-amber-500 dark:text-amber-400"
                               : "text-emerald-500 dark:text-emerald-400"
                           }

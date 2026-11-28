@@ -73,6 +73,43 @@ interface EvaluationResult {
   }>;
 }
 
+function buildNslKddSampleFile(): File {
+  const headerRow = "timestamp,source_ip,dest_ip,source_port,dest_port,protocol,event_type,label";
+  const classes = [
+    { label: "Normal",      src: "10.0.1.",     dst: "10.0.0.5",  ports: [443, 80, 8080], proto: "TCP", n: 225 },
+    { label: "PortScan",    src: "192.168.5.",   dst: "10.0.0.10", ports: [22, 445, 3389], proto: "TCP", n: 100 },
+    { label: "Brute Force", src: "185.220.101.", dst: "10.0.0.12", ports: [22, 3389],      proto: "TCP", n: 75  },
+    { label: "DDoS",        src: "45.33.32.",    dst: "10.0.0.1",  ports: [80, 443],       proto: "UDP", n: 60  },
+    { label: "Web Attack",  src: "178.62.204.",  dst: "10.0.0.8",  ports: [80, 443, 8080], proto: "TCP", n: 40  },
+  ];
+  // Deterministic LCG generator so samples are reproducible & hook-pure
+  let seed = 42;
+  const nextRand = () => {
+    seed = (seed * 1664525 + 1013904223) % 4294967296;
+    return seed / 4294967296;
+  };
+  const rows: string[] = [];
+  const baseMs = Date.parse("2024-03-01T00:00:00Z");
+  let idx = 0;
+  for (const cls of classes) {
+    for (let i = 0; i < cls.n; i++) {
+      const ts = new Date(baseMs + idx * 3000).toISOString();
+      const srcOctet = Math.floor(nextRand() * 240) + 10;
+      const src = cls.src + srcOctet;
+      const dport = cls.ports[Math.floor(nextRand() * cls.ports.length)];
+      const sport = Math.floor(nextRand() * 40000) + 1024;
+      rows.push(`${ts},${src},${cls.dst},${sport},${dport},${cls.proto},${cls.label.toLowerCase().replace(/ /g, "_")},${cls.label}`);
+      idx++;
+    }
+  }
+  for (let i = rows.length - 1; i > 0; i--) {
+    const j = Math.floor(nextRand() * (i + 1));
+    [rows[i], rows[j]] = [rows[j], rows[i]];
+  }
+  const csv = headerRow + "\n" + rows.join("\n");
+  return new File([new Blob([csv], { type: "text/csv" })], "nslkdd_benchmark_sample.csv", { type: "text/csv" });
+}
+
 export function DatasetLabModal({ isOpen, onClose, onDatasetEvaluated }: DatasetLabModalProps) {
   const [evaluating, setEvaluating] = useState(false);
   const [mergeWithBaseline, setMergeWithBaseline] = useState(true);
@@ -110,36 +147,7 @@ export function DatasetLabModal({ isOpen, onClose, onDatasetEvaluated }: Dataset
   };
 
   const handleLoadNslKdd = async () => {
-    // Generate a richer NSL-KDD sample in-browser (500 records, all 5 classes)
-    const headerRow = "timestamp,source_ip,dest_ip,source_port,dest_port,protocol,event_type,label";
-    const classes = [
-      { label: "Normal",      src: "10.0.1.",     dst: "10.0.0.5",  ports: [443, 80, 8080], proto: "TCP", n: 225 },
-      { label: "PortScan",    src: "192.168.5.",   dst: "10.0.0.10", ports: [22, 445, 3389], proto: "TCP", n: 100 },
-      { label: "Brute Force", src: "185.220.101.", dst: "10.0.0.12", ports: [22, 3389],      proto: "TCP", n: 75  },
-      { label: "DDoS",        src: "45.33.32.",    dst: "10.0.0.1",  ports: [80, 443],       proto: "UDP", n: 60  },
-      { label: "Web Attack",  src: "178.62.204.",  dst: "10.0.0.8",  ports: [80, 443, 8080], proto: "TCP", n: 40  },
-    ];
-    const rows: string[] = [];
-    const base = new Date("2024-03-01T00:00:00Z");
-    let idx = 0;
-    for (const cls of classes) {
-      for (let i = 0; i < cls.n; i++) {
-        const ts = new Date(base.getTime() + idx * 3000).toISOString();
-        const srcOctet = Math.floor(Math.random() * 240) + 10;
-        const src = cls.src + srcOctet;
-        const dport = cls.ports[Math.floor(Math.random() * cls.ports.length)];
-        const sport = Math.floor(Math.random() * 40000) + 1024;
-        rows.push(`${ts},${src},${cls.dst},${sport},${dport},${cls.proto},${cls.label.toLowerCase().replace(/ /g, "_")},${cls.label}`);
-        idx++;
-      }
-    }
-    // Shuffle
-    for (let i = rows.length - 1; i > 0; i--) {
-      const j = Math.floor(Math.random() * (i + 1));
-      [rows[i], rows[j]] = [rows[j], rows[i]];
-    }
-    const csv = headerRow + "\n" + rows.join("\n");
-    const file = new File([new Blob([csv], { type: "text/csv" })], "nslkdd_benchmark_sample.csv", { type: "text/csv" });
+    const file = buildNslKddSampleFile();
     await executeEvaluation(file);
   };
 

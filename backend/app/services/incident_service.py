@@ -67,7 +67,11 @@ class IncidentService:
             else:
                 sev = "low"
 
-            title = f"Possible {alert_type} Attack from {src_ip}"
+            title = (
+                f"Possible {alert_type} from {src_ip}"
+                if "attack" in alert_type.lower()
+                else f"Possible {alert_type} Attack from {src_ip}"
+            )
             desc = (
                 f"Aggregated {alert_count} suspicious alert(s) consistent with {alert_type} "
                 f"originating from {src_ip}. Peak risk score: {max_risk:.1f}/100."

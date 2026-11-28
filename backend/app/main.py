@@ -6,8 +6,9 @@ from datetime import datetime, timezone
 import logging
 import os
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 import httpx
 from sqlalchemy import select
 
@@ -142,10 +143,13 @@ async def _seed_default_users() -> None:
 
 @asynccontextmanager
 async def lifespan(application: FastAPI):
-    """Application lifespan: create tables, seed default users, and run keepalive worker."""
+    """Application lifespan: create tables, seed default users, load active blocklist, and run workers."""
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
     await _seed_default_users()
+
+    from app.api.v1.defense import sync_blocklist_cache_from_db
+    await sync_blocklist_cache_from_db()
 
     keepalive_task = None
     if settings.KEEP_ALIVE_ENABLED:
@@ -180,6 +184,41 @@ app = FastAPI(
     version="0.1.0",
     lifespan=lifespan,
 )
+
+# Active Defense Perimeter Enforcement Middleware (executes before CORS/routes)
+@app.middleware("http")
+async def active_defense_perimeter_middleware(request: Request, call_next):
+    """Enforce active DB-backed IP blocklist rules with HTTP 403 DROP and real hit counting."""
+    path = request.url.path
+    # Never block health checks or defense management routes so admins cannot lock themselves out
+    if path in ("/", "/health", "/api/v1/health") or path.startswith("/api/v1/defense"):
+        return await call_next(request)
+
+    from app.api.v1.defense import ACTIVE_BLOCKED_IPS, record_blocked_hit
+
+    # Determine client IP: allow loopback/ASGI probe header for verified enforcement testing,
+    # otherwise inspect X-Forwarded-For / direct client socket host.
+    client_host = request.client.host if request.client else ""
+    probe_ip = request.headers.get("X-Sentinel-Probe-IP", "").strip()
+    if probe_ip and client_host in ("", "127.0.0.1", "::1", "testclient"):
+        effective_ip = probe_ip
+    else:
+        xff = request.headers.get("X-Forwarded-For", "").split(",")[0].strip()
+        effective_ip = xff or client_host
+
+    if effective_ip and effective_ip in ACTIVE_BLOCKED_IPS:
+        await record_blocked_hit(effective_ip)
+        return JSONResponse(
+            status_code=403,
+            content={
+                "error": "Access Denied by SentinelLite Active Defense",
+                "blocked_ip": effective_ip,
+                "reason": "Source IP is contained on the active perimeter blocklist.",
+            },
+        )
+
+    return await call_next(request)
+
 
 # CORS
 app.add_middleware(

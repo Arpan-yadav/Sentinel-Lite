@@ -102,9 +102,12 @@ export default function DashboardPage() {
         setDetectionMsg({
           type: "success",
           text: reset
-            ? `Baseline Reset Complete: Database restored to ${ingested.toLocaleString()} authentic benchmark events and ${incs} correlated incidents.`
-            : `Benchmark Loaded: Ingested ${ingested.toLocaleString()} authentic events and correlated ${incs} active security incidents!`,
+            ? `Baseline Reset Complete: Restored ${ingested.toLocaleString()} authentic benchmark events. ML detection & incident correlation ${incs > 0 ? `generated ${incs} incidents.` : "running in background — refreshing shortly."}`
+            : `Benchmark Loaded: Ingested ${ingested.toLocaleString()} authentic events. ML detection & incident correlation ${incs > 0 ? `generated ${incs} incidents.` : "running in background — refreshing shortly."}`,
         });
+        // Poll briefly so background ML alerts & correlated incidents appear automatically
+        setTimeout(() => fetchData(), 3500);
+        setTimeout(() => fetchData(), 8000);
       }
       await fetchData();
     } catch {
@@ -137,15 +140,15 @@ export default function DashboardPage() {
     {
       label: "Open Incidents",
       value: String(stats?.open_incidents ?? "0"),
-      subtext: "Prioritized attack clusters",
+      subtext: "Correlated attack clusters",
       icon: ShieldAlert,
       color: "text-orange-500 dark:text-orange-400",
       bg: "bg-orange-500/10 border-orange-500/20",
     },
     {
-      label: "Critical Detections",
+      label: "Critical Alerts",
       value: String(stats?.critical_alerts ?? "0"),
-      subtext: "Peak risk factor > 75",
+      subtext: "Individual alerts with risk >= 80",
       icon: AlertOctagon,
       color: "text-red-500 dark:text-red-400",
       bg: "bg-red-500/10 border-red-500/20",
@@ -291,9 +294,9 @@ export default function DashboardPage() {
 
           <div className="mt-4 pt-4 border-t border-(--border) grid grid-cols-2 gap-2 text-xs font-mono">
             {[
-              { color: "bg-red-500", label: "Critical", score: "Risk > 75" },
-              { color: "bg-orange-500", label: "High", score: "Risk 60-75" },
-              { color: "bg-amber-500", label: "Medium", score: "Risk 35-60" },
+              { color: "bg-red-500", label: "Critical", score: "Risk >= 80" },
+              { color: "bg-orange-500", label: "High", score: "Risk 60-79" },
+              { color: "bg-amber-500", label: "Medium", score: "Risk 35-59" },
               { color: "bg-emerald-500", label: "Low", score: "Risk < 35" },
             ].map(({ color, label, score }) => (
               <div key={label} className="flex items-center justify-between p-2 rounded-lg bg-(--background-muted)/50">
