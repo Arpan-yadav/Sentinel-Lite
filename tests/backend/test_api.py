@@ -381,6 +381,11 @@ async def test_sensor_token_sdk_ingest_and_remote_connector_e2e(tmp_path, monkey
         # Use the real (un-patched) httpx.AsyncClient for the ASGI test transport
         transport = _httpx_real.ASGITransport(app=app)
         async with _real_async_client(transport=transport, base_url="http://testserver") as client:
+            # 0. Verify FastAPI OpenAPI /docs schema builds cleanly with zero Pydantic ForwardRef errors
+            openapi_resp = await client.get("/openapi.json")
+            assert openapi_resp.status_code == 200
+            assert "/api/v1/defense/sensor-token" in openapi_resp.json().get("paths", {})
+
             # 1. Mint a 90-day sensor token via API
             tok_resp = await client.get("/api/v1/defense/sensor-token", headers=admin_headers)
             assert tok_resp.status_code == 200

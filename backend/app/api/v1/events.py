@@ -50,7 +50,6 @@ async def seed_authentic_events(
     reset: bool = Query(False, description="If True, clears previous telemetry & incidents before seeding clean baseline"),
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
-    background_tasks: "BackgroundTasks" = None,
 ) -> Any:
     """Ingest authentic benchmark security events and auto-correlate incidents on demand.
 
@@ -58,7 +57,6 @@ async def seed_authentic_events(
     run as a background task so the endpoint returns within Render's 30s timeout window.
     """
     from pathlib import Path
-    from fastapi import BackgroundTasks as _BT
     from app.models.security_event import SecurityEvent
 
     if reset:
