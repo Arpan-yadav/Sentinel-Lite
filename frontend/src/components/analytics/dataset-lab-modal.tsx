@@ -22,16 +22,21 @@ interface DatasetLabModalProps {
 
 interface EvaluationResult {
   dataset_filename: string;
+  detected_format?: string;
+  total_rows_in_file?: number;
   samples_evaluated: number;
   has_ground_truth: boolean;
+  attacks_detected?: number;
+  benign_detected?: number;
+  used_xgboost_flow_model?: boolean;
   ingested_into_db: boolean;
   events_ingested: number;
   uploaded_dataset_metrics: {
-    accuracy_pct: number;
-    precision_pct: number;
-    recall_pct: number;
-    f1_score_pct: number;
-    fpr_pct: number;
+    accuracy_pct: number | null;
+    precision_pct: number | null;
+    recall_pct: number | null;
+    f1_score_pct: number | null;
+    fpr_pct: number | null;
     mean_anomaly_score: number;
     true_positives: number;
     true_negatives: number;
@@ -49,13 +54,13 @@ interface EvaluationResult {
   };
   merged_overall_metrics: {
     merged_total_samples: number;
-    accuracy_pct: number;
-    precision_pct: number;
-    recall_pct: number;
-    f1_score_pct: number;
-    fpr_pct: number;
-    delta_accuracy_pct: number;
-    delta_f1_pct: number;
+    accuracy_pct: number | null;
+    precision_pct: number | null;
+    recall_pct: number | null;
+    f1_score_pct: number | null;
+    fpr_pct: number | null;
+    delta_accuracy_pct: number | null;
+    delta_f1_pct: number | null;
   };
   class_distribution: Record<string, number>;
   sample_predictions: Array<{
@@ -69,7 +74,7 @@ interface EvaluationResult {
     predicted_class: string;
     anomaly_score: number;
     confidence: number;
-    is_match: boolean;
+    is_match: boolean | null;
   }>;
 }
 
@@ -215,7 +220,7 @@ export function DatasetLabModal({ isOpen, onClose, onDatasetEvaluated }: Dataset
                 {evaluating ? "Evaluating Dataset..." : "Upload New Log Dataset (CSV)"}
                 <input
                   type="file"
-                  accept=".csv,.txt,.log"
+                  accept=".csv,.txt,.log,.ndjson,.jsonl"
                   onChange={handleFileUpload}
                   disabled={evaluating}
                   className="hidden"
@@ -341,30 +346,39 @@ export function DatasetLabModal({ isOpen, onClose, onDatasetEvaluated }: Dataset
                     <span className="text-(--foreground-muted)">Evaluated Flows:</span>
                     <span className="font-bold text-(--foreground)">
                       {result.samples_evaluated.toLocaleString()}
+                      {result.detected_format ? ` (${result.detected_format})` : ""}
                     </span>
                   </div>
                   <div className="flex justify-between">
                     <span className="text-(--foreground-muted)">Model Accuracy:</span>
                     <span className="font-bold text-emerald-400">
-                      {result.uploaded_dataset_metrics.accuracy_pct}%
+                      {result.uploaded_dataset_metrics.accuracy_pct !== null
+                        ? `${result.uploaded_dataset_metrics.accuracy_pct}%`
+                        : "N/A (Unlabeled)"}
                     </span>
                   </div>
                   <div className="flex justify-between">
                     <span className="text-(--foreground-muted)">Precision (PPV):</span>
                     <span className="font-bold text-blue-400">
-                      {result.uploaded_dataset_metrics.precision_pct}%
+                      {result.uploaded_dataset_metrics.precision_pct !== null
+                        ? `${result.uploaded_dataset_metrics.precision_pct}%`
+                        : `${result.attacks_detected ?? 0} Flagged`}
                     </span>
                   </div>
                   <div className="flex justify-between">
                     <span className="text-(--foreground-muted)">Recall (Sens.):</span>
                     <span className="font-bold text-teal-400">
-                      {result.uploaded_dataset_metrics.recall_pct}%
+                      {result.uploaded_dataset_metrics.recall_pct !== null
+                        ? `${result.uploaded_dataset_metrics.recall_pct}%`
+                        : `${result.benign_detected ?? 0} Benign`}
                     </span>
                   </div>
                   <div className="flex justify-between">
                     <span className="text-(--foreground-muted)">Balanced F1-Score:</span>
                     <span className="font-bold text-purple-400">
-                      {result.uploaded_dataset_metrics.f1_score_pct}%
+                      {result.uploaded_dataset_metrics.f1_score_pct !== null
+                        ? `${result.uploaded_dataset_metrics.f1_score_pct}%`
+                        : "N/A (Unlabeled)"}
                     </span>
                   </div>
                   <div className="flex justify-between">
@@ -409,32 +423,34 @@ export function DatasetLabModal({ isOpen, onClose, onDatasetEvaluated }: Dataset
                     <span className="text-(--foreground-muted)">Accuracy Drift (Δ):</span>
                     <span
                       className={`font-bold ${
-                        result.merged_overall_metrics.delta_accuracy_pct >= 0
+                        (result.merged_overall_metrics.delta_accuracy_pct ?? 0) >= 0
                           ? "text-emerald-400"
                           : "text-amber-400"
                       }`}
                     >
-                      {result.merged_overall_metrics.delta_accuracy_pct >= 0 ? "+" : ""}
-                      {result.merged_overall_metrics.delta_accuracy_pct}%
+                      {result.merged_overall_metrics.delta_accuracy_pct !== null
+                        ? `${result.merged_overall_metrics.delta_accuracy_pct >= 0 ? "+" : ""}${result.merged_overall_metrics.delta_accuracy_pct}%`
+                        : "N/A"}
                     </span>
                   </div>
                   <div className="flex justify-between">
                     <span className="text-(--foreground-muted)">F1-Score Drift (Δ):</span>
                     <span
                       className={`font-bold ${
-                        result.merged_overall_metrics.delta_f1_pct >= 0
+                        (result.merged_overall_metrics.delta_f1_pct ?? 0) >= 0
                           ? "text-emerald-400"
                           : "text-amber-400"
                       }`}
                     >
-                      {result.merged_overall_metrics.delta_f1_pct >= 0 ? "+" : ""}
-                      {result.merged_overall_metrics.delta_f1_pct}%
+                      {result.merged_overall_metrics.delta_f1_pct !== null
+                        ? `${result.merged_overall_metrics.delta_f1_pct >= 0 ? "+" : ""}${result.merged_overall_metrics.delta_f1_pct}%`
+                        : "N/A"}
                     </span>
                   </div>
                   <div className="flex justify-between">
                     <span className="text-(--foreground-muted)">Combined FPR:</span>
                     <span className="font-bold text-slate-300">
-                      {result.merged_overall_metrics.fpr_pct}%
+                      {result.merged_overall_metrics.fpr_pct !== null ? `${result.merged_overall_metrics.fpr_pct}%` : "N/A"}
                     </span>
                   </div>
                 </div>
@@ -484,7 +500,9 @@ export function DatasetLabModal({ isOpen, onClose, onDatasetEvaluated }: Dataset
                           </td>
                           <td className="p-2.5 text-amber-400 font-mono">{p.anomaly_score.toFixed(3)}</td>
                           <td className="p-2.5">
-                            {p.is_match ? (
+                            {p.is_match === null ? (
+                              <span className="text-slate-400 font-semibold">Unlabeled</span>
+                            ) : p.is_match ? (
                               <span className="text-emerald-400 flex items-center gap-1 font-bold">
                                 <CheckCircle2 className="h-3 w-3" /> Match
                               </span>

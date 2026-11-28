@@ -442,6 +442,45 @@ async def test_sensor_token_sdk_ingest_and_remote_connector_e2e(tmp_path, monkey
             assert alerts_resp.status_code == 200
             sevs = {a["alert_type"]: a["severity"] for a in alerts_resp.json()}
             assert sevs.get("PortScan") in ("medium", "high")
+
+            # 5. Evaluate an authentic unlabeled Apache/Nginx web access log file
+            nginx_log = (
+                '185.220.101.42 - - [28/Nov/2026:18:00:01 +0000] "GET /products?id=1%20UNION%20SELECT%20password%20FROM%20users HTTP/1.1" 403 512 "-" "sqlmap/1.7"\n'
+                '194.26.29.112 - - [28/Nov/2026:18:00:02 +0000] "GET /.env HTTP/1.1" 404 162 "-" "Nikto/2.1.6"\n'
+                '178.62.204.19 - - [28/Nov/2026:18:00:03 +0000] "GET /search?q=<script>alert(1)</script> HTTP/1.1" 400 280 "-" "Mozilla/5.0"\n'
+                '203.0.113.55 - - [28/Nov/2026:18:00:04 +0000] "GET /download?file=../../../../etc/passwd HTTP/1.1" 403 310 "-" "curl/8.0"\n'
+                '10.0.1.22 - - [28/Nov/2026:18:00:05 +0000] "GET /api/health HTTP/1.1" 200 64 "-" "Mozilla/5.0"\n'
+                '10.0.1.23 - - [28/Nov/2026:18:00:06 +0000] "POST /api/leads HTTP/1.1" 201 184 "-" "Mozilla/5.0"\n'
+            ).encode("utf-8")
+            log_resp = await client.post(
+                "/api/v1/analytics/upload-evaluate?merge_with_baseline=true&ingest_into_db=false",
+                files={"file": ("nginx_access.log", nginx_log, "text/plain")},
+                headers=admin_headers,
+            )
+            assert log_resp.status_code == 200
+            ldata = log_resp.json()
+            assert ldata["detected_format"] == "Web Access Log"
+            assert ldata["has_ground_truth"] is False
+            assert ldata["uploaded_dataset_metrics"]["accuracy_pct"] is None
+            assert ldata["attacks_detected"] >= 4
+            assert ldata["benign_detected"] >= 2
+
+            # 6. Verify labeled unseen CSV evaluation does NOT leak ground truth labels
+            unseen_csv = (
+                "source_ip,dest_port,protocol,url,status_code,label\n"
+                "10.0.1.5,443,TCP,/home,200,Normal\n"
+                "198.51.100.7,443,TCP,/unknown-hidden-exploit-zero-day,500,Web Attack\n"
+            ).encode("utf-8")
+            csv_resp = await client.post(
+                "/api/v1/analytics/upload-evaluate?merge_with_baseline=true&ingest_into_db=false",
+                files={"file": ("unseen_labeled.csv", unseen_csv, "text/csv")},
+                headers=admin_headers,
+            )
+            assert csv_resp.status_code == 200
+            cdata = csv_resp.json()
+            assert cdata["has_ground_truth"] is True
+            # Because ground truth is NOT leaked into inference, the zero-day URL without signatures is NOT falsely scored 100%
+            assert cdata["uploaded_dataset_metrics"]["accuracy_pct"] < 100.0
     finally:
         app.dependency_overrides.clear()
         await test_engine.dispose()

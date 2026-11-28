@@ -3,6 +3,8 @@
 import csv
 import io
 import json
+import random
+import re
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 from fastapi import APIRouter, Depends, Query, File, UploadFile, HTTPException, status
@@ -470,6 +472,73 @@ async def get_dataset_evaluation_metrics(
     return _evaluate_csv_live(dataset, attack_category)
 
 
+_ACCESS_LOG_RE = re.compile(
+    r'^(?P<source_ip>\S+)\s+\S+\s+\S+\s+\[(?P<timestamp>[^\]]+)\]\s+'
+    r'"(?P<method>[A-Z]+)\s+(?P<url>\S+)(?:\s+HTTP/[^"]+)?"\s+'
+    r'(?P<status_code>\d{3})\s+(?P<bytes_sent>\d+|-)'
+    r'(?:\s+"(?P<referer>[^"]*)"\s+"(?P<user_agent>[^"]*)")?'
+)
+
+_FLOW_SIGNAL_COLS = {
+    "flow duration", "flow dur", "total fwd packets", "tot fwd pkts",
+    "flow bytes/s", "flow byts/s", "packet length mean", "pkt len mean",
+}
+_LABEL_FEATURE_BLOCKLIST = {
+    "label", "standardized_label", "attack_type", "attack_cat",
+    "ground_truth", "is_attack", "target", "class", "category",
+}
+
+
+def _parse_uploaded_dataset(text: str, filename: str) -> tuple[List[Dict[str, Any]], str]:
+    """Parse CSV, NDJSON, or Apache/Nginx access log text into row dictionaries."""
+    lines = [ln for ln in text.splitlines() if ln.strip()]
+    if not lines:
+        return [], "unknown"
+
+    # 1. Try Nginx / Apache Common or Combined Access Log format
+    access_rows: List[Dict[str, Any]] = []
+    if filename.lower().endswith((".log", ".txt")) or _ACCESS_LOG_RE.match(lines[0]):
+        for ln in lines:
+            m = _ACCESS_LOG_RE.match(ln.strip())
+            if m:
+                gd = m.groupdict()
+                access_rows.append({
+                    "timestamp": gd.get("timestamp") or "",
+                    "source_ip": gd.get("source_ip") or "0.0.0.0",
+                    "dest_ip": "web-server",
+                    "dest_port": "80",
+                    "protocol": "HTTP",
+                    "method": gd.get("method") or "GET",
+                    "url": gd.get("url") or "/",
+                    "status_code": gd.get("status_code") or "200",
+                    "bytes_sent": "0" if gd.get("bytes_sent") in (None, "-") else gd["bytes_sent"],
+                    "user_agent": gd.get("user_agent") or "",
+                })
+        if access_rows:
+            return access_rows, "Web Access Log"
+
+    # 2. Try NDJSON (one JSON object per line)
+    if lines[0].lstrip().startswith("{"):
+        ndjson_rows: List[Dict[str, Any]] = []
+        for ln in lines:
+            try:
+                obj = json.loads(ln)
+                if isinstance(obj, dict):
+                    ndjson_rows.append(obj)
+            except Exception:
+                pass
+        if ndjson_rows:
+            return ndjson_rows, "NDJSON Log"
+
+    # 3. Standard CSV (strip header whitespace to support raw UNB CICIDS2017/2018 exports)
+    reader = csv.DictReader(io.StringIO(text))
+    csv_rows = [
+        {str(k).strip(): v for k, v in r.items() if k is not None}
+        for r in reader
+    ]
+    return csv_rows, "CSV Telemetry"
+
+
 @router.post("/upload-evaluate")
 async def upload_and_evaluate_dataset(
     file: UploadFile = File(...),
@@ -478,136 +547,181 @@ async def upload_and_evaluate_dataset(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ) -> Dict[str, Any]:
-    """Upload a new security log dataset, execute ML inference, and evaluate standalone vs merged metrics."""
+    """Upload any security CSV or Apache/Nginx web access log and evaluate without label leakage."""
     from app.services.event_service import EventService
     from app.services.detection_service import DetectionService
 
-    if not file.filename or not file.filename.lower().endswith((".csv", ".txt", ".log")):
+    if not file.filename or not file.filename.lower().endswith((".csv", ".txt", ".log", ".ndjson", ".jsonl")):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Uploaded file must be a CSV or text log file.",
+            detail="Uploaded file must be a CSV, NDJSON, or text/access log file.",
         )
 
     content = await file.read()
     text = content.decode("utf-8", errors="replace")
-    reader = csv.DictReader(io.StringIO(text))
+    all_rows, detected_format = _parse_uploaded_dataset(text, file.filename)
 
-    rows = list(reader)
-    if not rows:
+    if not all_rows:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="The uploaded file contains no data rows.",
+            detail="The uploaded file contains no recognizable CSV, NDJSON, or web access log rows.",
         )
 
+    total_in_file = len(all_rows)
+    if total_in_file > 5000:
+        rng = random.Random(42)
+        rows = rng.sample(all_rows, 5000)
+    else:
+        rows = all_rows
+
     tp, tn, fp, fn = 0, 0, 0, 0
+    attacks_detected = 0
+    benign_detected = 0
     predictions_summary: Dict[str, int] = {}
-    sample_records: List[Dict[str, Any]] = []
+    attack_previews: List[Dict[str, Any]] = []
+    normal_previews: List[Dict[str, Any]] = []
     total_anomaly_score = 0.0
 
-    gt_keys = ["label", "attack_type", "class", "category", "is_attack", "target", "event_type"]
+    gt_keys = ["label", "attack_cat", "attack_type", "class", "category", "is_attack", "target", "ground_truth", "event_type"]
     has_ground_truth = False
 
-    for i, row in enumerate(rows):
-        norm = {k.strip().lower(): v.strip() for k, v in row.items() if k}
+    # Check if dataset has CICIDS2017/2018 numeric flow features for vectorized batch XGBoost inference
+    sample_cols_lower = {str(k).strip().lower() for k in rows[0].keys()}
+    has_flow_cols = bool(sample_cols_lower & _FLOW_SIGNAL_COLS)
+    batch_preds = None
+    if has_flow_cols:
+        eval_df = pd.DataFrame(rows)
+        batch_preds = predictor.predict_batch_df(eval_df)
 
-        ground_truth = "Normal"
-        found_gt = None
+    for i, row in enumerate(rows):
+        norm = {str(k).strip().lower(): ("" if v is None else str(v).strip()) for k, v in row.items() if k}
+
+        ground_truth: Optional[str] = None
+        gt_col_used: Optional[str] = None
         for gk in gt_keys:
-            if gk in norm and norm[gk]:
-                found_gt = norm[gk]
+            if gk in norm and norm[gk] != "":
+                ground_truth = norm[gk]
+                gt_col_used = gk
                 break
 
-        if found_gt is not None:
+        if ground_truth is not None:
             has_ground_truth = True
-            norm_val = found_gt.lower()
-            if norm_val in ["normal", "benign", "authorized_connection", "0", "false", "clean"]:
+            norm_val = ground_truth.lower()
+            if norm_val in ("normal", "benign", "authorized_connection", "0", "false", "clean", "legitimate"):
                 ground_truth = "Normal"
-            else:
-                ground_truth = found_gt
 
         dest_p = 80
         src_p = 40000
         try:
-            dest_p = int(norm.get("dest_port") or norm.get("dst_port") or 80)
+            dest_p = int(float(norm.get("dest_port") or norm.get("dst_port") or norm.get("dsport") or norm.get("dst port") or norm.get("destination port") or 80))
         except Exception:
             pass
         try:
-            src_p = int(norm.get("source_port") or norm.get("src_port") or 40000)
+            src_p = int(float(norm.get("source_port") or norm.get("src_port") or norm.get("sport") or norm.get("src port") or 40000))
         except Exception:
             pass
 
         dur = 0.1
         try:
-            dur = float(norm.get("duration") or norm.get("flow_duration") or 0.1)
+            dur = float(norm.get("duration") or norm.get("flow_duration") or norm.get("flow duration") or norm.get("dur") or 0.1)
         except Exception:
             pass
 
         pkt_count = 5
         try:
-            pkt_count = int(norm.get("packet_count") or norm.get("fwd_packets") or 5)
+            sp = int(float(norm.get("spkts") or norm.get("total fwd packets") or norm.get("tot fwd pkts") or 0))
+            dp = int(float(norm.get("dpkts") or norm.get("total backward packets") or norm.get("tot bwd pkts") or 0))
+            pkt_count = int(float(norm.get("packet_count") or norm.get("fwd_packets") or (sp + dp) or 5))
         except Exception:
             pass
 
-        has_flow_cols = "flow duration" in norm or "total fwd packets" in norm
-        features: Dict[str, Any] = {
-            "dest_port": dest_p,
-            "source_port": src_p,
-            "protocol": norm.get("protocol") or "TCP",
-            "duration": dur,
-            "packet_count": pkt_count,
-            "failed_attempts": 5 if "brute" in ground_truth.lower() else 0,
-        }
-        if not has_flow_cols:
-            features["event_type"] = norm.get("event_type") or ground_truth
-        for k, v in norm.items():
-            if k not in ("label", "standardized_label", "attack_type", "ground_truth", "is_attack", "target"):
-                features[k] = v
-        for raw_k, raw_v in row.items():
-            if raw_k and raw_k.strip() not in ("Label", "label", "Standardized_Label"):
-                features[raw_k.strip()] = raw_v
+        if batch_preds is not None:
+            pred_res = batch_preds[i]
+        else:
+            # Strict zero-leakage feature dictionary: NEVER inject ground_truth into model inputs
+            features: Dict[str, Any] = {
+                "dest_port": dest_p,
+                "source_port": src_p,
+                "protocol": (norm.get("protocol") or norm.get("proto") or "TCP").upper(),
+                "duration": dur,
+                "packet_count": pkt_count,
+                "bytes_sent": norm.get("bytes_sent") or norm.get("sbytes") or 0,
+                "bytes_received": norm.get("bytes_received") or norm.get("dbytes") or 0,
+            }
+            if norm.get("failed_attempts"):
+                try:
+                    features["failed_attempts"] = int(float(norm["failed_attempts"]))
+                except Exception:
+                    pass
+            # Copy non-label columns (such as url, path, status_code, user_agent, method, flow features)
+            blocked_keys = set(_LABEL_FEATURE_BLOCKLIST)
+            if gt_col_used == "event_type":
+                blocked_keys.add("event_type")
+            for k, v in norm.items():
+                if k not in blocked_keys:
+                    features[k] = v
+            for raw_k, raw_v in row.items():
+                rk = str(raw_k).strip()
+                if rk and rk.lower() not in blocked_keys:
+                    features[rk] = raw_v
+            pred_res = predictor.predict_event(features)
 
-        pred_res = predictor.predict_event(features)
-        pred_label = pred_res.get("prediction", "Normal")
+        pred_label = str(pred_res.get("prediction", "Normal"))
         anom_score = float(pred_res.get("anomaly_score", 0.0))
         conf = float(pred_res.get("confidence", 0.95))
         total_anomaly_score += anom_score
 
         predictions_summary[pred_label] = predictions_summary.get(pred_label, 0) + 1
-
-        is_true_attack = (ground_truth.lower() != "normal")
         is_pred_attack = (pred_label.lower() != "normal") or (anom_score > 0.65)
-
-        if is_true_attack and is_pred_attack:
-            tp += 1
-        elif not is_true_attack and not is_pred_attack:
-            tn += 1
-        elif not is_true_attack and is_pred_attack:
-            fp += 1
+        if is_pred_attack:
+            attacks_detected += 1
         else:
-            fn += 1
+            benign_detected += 1
 
-        if i < 25:
-            sample_records.append({
-                "id": f"up-{i+1:03d}",
-                "timestamp": norm.get("timestamp") or "Just Now",
-                "source_ip": norm.get("source_ip") or norm.get("src_ip") or f"192.168.1.{i+10}",
-                "dest_ip": norm.get("dest_ip") or norm.get("dst_ip") or "10.0.0.10",
-                "dest_port": features["dest_port"],
-                "protocol": features["protocol"],
-                "ground_truth": ground_truth,
-                "predicted_class": pred_label,
-                "anomaly_score": round(anom_score, 3),
-                "confidence": round(conf, 3),
-                "is_match": (is_true_attack == is_pred_attack),
-            })
+        is_match: Optional[bool] = None
+        if ground_truth is not None:
+            is_true_attack = (ground_truth.lower() != "normal")
+            is_match = (is_true_attack == is_pred_attack)
+            if is_true_attack and is_pred_attack:
+                tp += 1
+            elif not is_true_attack and not is_pred_attack:
+                tn += 1
+            elif not is_true_attack and is_pred_attack:
+                fp += 1
+            else:
+                fn += 1
 
-    total_evaluated = tp + tn + fp + fn
-    acc = round(((tp + tn) / max(1, total_evaluated)) * 100.0, 2)
-    prec = round((tp / max(1, (tp + fp))) * 100.0, 2)
-    rec = round((tp / max(1, (tp + fn))) * 100.0, 2)
-    f1 = round((2 * prec * rec) / max(0.001, (prec + rec)), 2)
-    fpr = round((fp / max(1, (fp + tn))) * 100.0, 2)
+        preview_item = {
+            "id": f"up-{i+1:03d}",
+            "timestamp": norm.get("timestamp") or norm.get("time") or "N/A",
+            "source_ip": norm.get("source_ip") or norm.get("src_ip") or norm.get("srcip") or norm.get("client_ip") or norm.get("ip") or f"192.168.1.{(i % 240) + 10}",
+            "dest_ip": norm.get("dest_ip") or norm.get("dst_ip") or norm.get("dstip") or "10.0.0.10",
+            "dest_port": dest_p,
+            "protocol": (norm.get("protocol") or norm.get("proto") or "TCP").upper(),
+            "ground_truth": ground_truth or "Unlabeled",
+            "predicted_class": pred_label,
+            "anomaly_score": round(anom_score, 3),
+            "confidence": round(conf, 3),
+            "is_match": is_match,
+        }
+        if is_pred_attack and len(attack_previews) < 15:
+            attack_previews.append(preview_item)
+        elif not is_pred_attack and len(normal_previews) < 15:
+            normal_previews.append(preview_item)
+
+    sample_records = (attack_previews + normal_previews)[:25]
+    total_evaluated = len(rows)
     mean_anom = round(total_anomaly_score / max(1, total_evaluated), 3)
+
+    if has_ground_truth:
+        labeled_total = tp + tn + fp + fn
+        acc: Optional[float] = round(((tp + tn) / max(1, labeled_total)) * 100.0, 2)
+        prec: Optional[float] = round((tp / max(1, (tp + fp))) * 100.0, 2) if (tp + fp) > 0 else 0.0
+        rec: Optional[float] = round((tp / max(1, (tp + fn))) * 100.0, 2) if (tp + fn) > 0 else 0.0
+        f1: Optional[float] = round((2 * prec * rec) / max(0.001, (prec + rec)), 2) if (prec + rec) > 0 else 0.0
+        fpr: Optional[float] = round((fp / max(1, (fp + tn))) * 100.0, 2) if (fp + tn) > 0 else 0.0
+    else:
+        acc = prec = rec = f1 = fpr = None
 
     # Read actual baseline CICIDS2017 metrics from trained xgboost_metrics.json (2,370 test flows)
     report = _load_real_training_metrics()
@@ -626,27 +740,44 @@ async def upload_and_evaluate_dataset(
     b_f1 = round(float(m.get("f1_macro", 0.99772)) * 100.0, 2)
     b_fpr = round((b_fp / max(1, b_fp + b_tn)) * 100.0, 2)
 
-    m_total = b_total + total_evaluated
-    m_tp = b_tp + tp
-    m_tn = b_tn + tn
-    m_fp = b_fp + fp
-    m_fn = b_fn + fn
-    m_acc = round(((m_tp + m_tn) / max(1, m_total)) * 100.0, 2)
-    m_prec = round((m_tp / max(1, (m_tp + m_fp))) * 100.0, 2)
-    m_rec = round((m_tp / max(1, (m_tp + m_fn))) * 100.0, 2)
-    m_f1 = round((2 * m_prec * m_rec) / max(0.001, (m_prec + m_rec)), 2)
-    m_fpr = round((m_fp / max(1, (m_fp + m_tn))) * 100.0, 2)
+    if has_ground_truth:
+        m_total = b_total + (tp + tn + fp + fn)
+        m_tp = b_tp + tp
+        m_tn = b_tn + tn
+        m_fp = b_fp + fp
+        m_fn = b_fn + fn
+        m_acc: Optional[float] = round(((m_tp + m_tn) / max(1, m_total)) * 100.0, 2)
+        m_prec: Optional[float] = round((m_tp / max(1, (m_tp + m_fp))) * 100.0, 2)
+        m_rec: Optional[float] = round((m_tp / max(1, (m_tp + m_fn))) * 100.0, 2)
+        m_f1: Optional[float] = round((2 * m_prec * m_rec) / max(0.001, (m_prec + m_rec)), 2)
+        m_fpr: Optional[float] = round((m_fp / max(1, (m_fp + m_tn))) * 100.0, 2)
+        delta_acc: Optional[float] = round(m_acc - b_acc, 2)
+        delta_f1: Optional[float] = round(m_f1 - b_f1, 2)
+    else:
+        m_total = b_total + total_evaluated
+        m_acc = b_acc
+        m_prec = b_prec
+        m_rec = b_rec
+        m_f1 = b_f1
+        m_fpr = b_fpr
+        delta_acc = 0.0
+        delta_f1 = 0.0
 
     ingested_events = 0
-    if ingest_into_db:
+    if ingest_into_db and detected_format == "CSV Telemetry":
         ingested_events, _ = await EventService.ingest_csv(db, content)
         await db.commit()
         await DetectionService.run_detection(db, limit=300)
 
     return {
         "dataset_filename": file.filename,
+        "detected_format": detected_format,
+        "total_rows_in_file": total_in_file,
         "samples_evaluated": total_evaluated,
         "has_ground_truth": has_ground_truth,
+        "attacks_detected": attacks_detected,
+        "benign_detected": benign_detected,
+        "used_xgboost_flow_model": batch_preds is not None,
         "ingested_into_db": ingest_into_db,
         "events_ingested": ingested_events,
         "uploaded_dataset_metrics": {
@@ -677,8 +808,8 @@ async def upload_and_evaluate_dataset(
             "recall_pct": m_rec,
             "f1_score_pct": m_f1,
             "fpr_pct": m_fpr,
-            "delta_accuracy_pct": round(m_acc - b_acc, 2),
-            "delta_f1_pct": round(m_f1 - b_f1, 2),
+            "delta_accuracy_pct": delta_acc,
+            "delta_f1_pct": delta_f1,
         },
         "class_distribution": predictions_summary,
         "sample_predictions": sample_records,
