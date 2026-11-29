@@ -325,7 +325,6 @@ export default function AnalyticsPage() {
               className="w-full px-3 py-2 rounded-lg bg-(--background) border border-emerald-500/40 text-emerald-500 font-bold focus:outline-none"
             >
               <option value="benchmark">CICIDS2017 Benchmark (12.5k)</option>
-              <option value="nslkdd">NSL-KDD Benchmark (1.5k)</option>
               <option value="live_db">Live DB Telemetry (Ingested)</option>
               <option value="ddos">DDoS Floods Slice</option>
               <option value="brute_force">Brute Force Slice</option>

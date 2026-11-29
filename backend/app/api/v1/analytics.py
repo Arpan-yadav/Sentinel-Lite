@@ -33,8 +33,6 @@ def _find_dataset_path(dataset_name: str = "benchmark") -> Optional[Path]:
         "web_attack": "cicids2017_benchmark.csv",
         "portscan": "cicids2017_benchmark.csv",
         "brute_force": "cicids2017_benchmark.csv",
-        "nslkdd": "nslkdd_benchmark.csv",
-        "nsl_kdd": "nslkdd_benchmark.csv",
         "authentic": "sentinellite_authentic_events.csv",
     }
     filename = filename_map.get(dataset_name, "cicids2017_benchmark.csv")
@@ -330,7 +328,6 @@ def _evaluate_csv_live(dataset_id: str, attack_category: str = "ALL") -> Dict[st
     fpr = round((fp / max(1, fp + tn)) * 100.0, 2)
 
     names = {
-        "nslkdd": "NSL-KDD — Live Predictor Evaluation",
         "ddos": "CICIDS2017 — DDoS Floods Slice",
         "web_attack": "CICIDS2017 — Web Attacks Slice",
         "portscan": "CICIDS2017 — PortScan Slice",
@@ -382,7 +379,7 @@ async def get_severity_distribution(
 @router.get("/telemetry-samples")
 async def get_telemetry_samples(
     limit: int = Query(250, ge=10, le=1000),
-    dataset: str = Query("benchmark", description="Dataset: 'live_db', 'benchmark', 'nslkdd', 'ddos', 'web_attack', 'portscan'"),
+    dataset: str = Query("benchmark", description="Dataset: 'live_db', 'benchmark', 'ddos', 'web_attack', 'portscan', 'brute_force'"),
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ) -> Any:

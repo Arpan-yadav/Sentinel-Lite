@@ -78,43 +78,6 @@ interface EvaluationResult {
   }>;
 }
 
-function buildNslKddSampleFile(): File {
-  const headerRow = "timestamp,source_ip,dest_ip,source_port,dest_port,protocol,event_type,label";
-  const classes = [
-    { label: "Normal",      src: "10.0.1.",     dst: "10.0.0.5",  ports: [443, 80, 8080], proto: "TCP", n: 225 },
-    { label: "PortScan",    src: "192.168.5.",   dst: "10.0.0.10", ports: [22, 445, 3389], proto: "TCP", n: 100 },
-    { label: "Brute Force", src: "185.220.101.", dst: "10.0.0.12", ports: [22, 3389],      proto: "TCP", n: 75  },
-    { label: "DDoS",        src: "45.33.32.",    dst: "10.0.0.1",  ports: [80, 443],       proto: "UDP", n: 60  },
-    { label: "Web Attack",  src: "178.62.204.",  dst: "10.0.0.8",  ports: [80, 443, 8080], proto: "TCP", n: 40  },
-  ];
-  // Deterministic LCG generator so samples are reproducible & hook-pure
-  let seed = 42;
-  const nextRand = () => {
-    seed = (seed * 1664525 + 1013904223) % 4294967296;
-    return seed / 4294967296;
-  };
-  const rows: string[] = [];
-  const baseMs = Date.parse("2024-03-01T00:00:00Z");
-  let idx = 0;
-  for (const cls of classes) {
-    for (let i = 0; i < cls.n; i++) {
-      const ts = new Date(baseMs + idx * 3000).toISOString();
-      const srcOctet = Math.floor(nextRand() * 240) + 10;
-      const src = cls.src + srcOctet;
-      const dport = cls.ports[Math.floor(nextRand() * cls.ports.length)];
-      const sport = Math.floor(nextRand() * 40000) + 1024;
-      rows.push(`${ts},${src},${cls.dst},${sport},${dport},${cls.proto},${cls.label.toLowerCase().replace(/ /g, "_")},${cls.label}`);
-      idx++;
-    }
-  }
-  for (let i = rows.length - 1; i > 0; i--) {
-    const j = Math.floor(nextRand() * (i + 1));
-    [rows[i], rows[j]] = [rows[j], rows[i]];
-  }
-  const csv = headerRow + "\n" + rows.join("\n");
-  return new File([new Blob([csv], { type: "text/csv" })], "nslkdd_benchmark_sample.csv", { type: "text/csv" });
-}
-
 export function DatasetLabModal({ isOpen, onClose, onDatasetEvaluated }: DatasetLabModalProps) {
   const [evaluating, setEvaluating] = useState(false);
   const [mergeWithBaseline, setMergeWithBaseline] = useState(true);
@@ -148,11 +111,6 @@ export function DatasetLabModal({ isOpen, onClose, onDatasetEvaluated }: Dataset
     ];
     const csvBlob = new Blob([headers + rows.join("\n")], { type: "text/csv" });
     const file = new File([csvBlob], "unsw_nb15_sample_subset.csv", { type: "text/csv" });
-    await executeEvaluation(file);
-  };
-
-  const handleLoadNslKdd = async () => {
-    const file = buildNslKddSampleFile();
     await executeEvaluation(file);
   };
 
@@ -217,7 +175,7 @@ export function DatasetLabModal({ isOpen, onClose, onDatasetEvaluated }: Dataset
             <div className="flex items-center gap-2">
               <label className="cursor-pointer px-4 py-2.5 rounded-lg bg-emerald-500 hover:bg-emerald-600 text-slate-950 font-bold text-xs flex items-center gap-2 transition-all shadow-sm">
                 <Upload className="h-4 w-4" />
-                {evaluating ? "Evaluating Dataset..." : "Upload New Log Dataset (CSV)"}
+                {evaluating ? "Evaluating Dataset..." : "Upload Log / Dataset (CSV, .log)"}
                 <input
                   type="file"
                   accept=".csv,.txt,.log,.ndjson,.jsonl"
@@ -232,21 +190,10 @@ export function DatasetLabModal({ isOpen, onClose, onDatasetEvaluated }: Dataset
                 onClick={handleLoadSampleDataset}
                 disabled={evaluating}
                 className="px-3.5 py-2.5 rounded-lg bg-(--background-card) border border-purple-500/40 hover:border-purple-500 text-purple-400 font-mono font-bold text-xs flex items-center gap-1.5 transition-all cursor-pointer disabled:opacity-50"
-                title="Quick test with a sample UNSW-NB15 threat log subset"
+                title="Quick test with a sample threat log subset"
               >
                 <Sparkles className="h-3.5 w-3.5" />
                 ⚡ Load Sample Threat Subset
-              </button>
-
-              <button
-                type="button"
-                onClick={handleLoadNslKdd}
-                disabled={evaluating}
-                className="px-3.5 py-2.5 rounded-lg bg-(--background-card) border border-blue-500/40 hover:border-blue-500 text-blue-400 font-mono font-bold text-xs flex items-center gap-1.5 transition-all cursor-pointer disabled:opacity-50"
-                title="Evaluate 500-record NSL-KDD intrusion detection benchmark"
-              >
-                <Sparkles className="h-3.5 w-3.5" />
-                📊 Load NSL-KDD Dataset
               </button>
             </div>
 

@@ -170,8 +170,8 @@ def test_keep_alive_configuration():
     assert settings.KEEP_ALIVE_INTERVAL_SECONDS <= 900  # Must be less than 15-minute Render limit
 
 
-def test_nslkdd_and_proportional_telemetry_metrics():
-    """Verify proportional sampling and live NSL-KDD predictor evaluation return real non-uniform stats."""
+def test_proportional_telemetry_metrics_and_cicids_eval():
+    """Verify proportional sampling and live CICIDS2017 slice evaluation return real non-uniform stats."""
     from app.api.v1.analytics import _evaluate_csv_live, _load_real_training_metrics, _load_stratified_telemetry_samples
 
     report = _load_real_training_metrics()
@@ -185,9 +185,9 @@ def test_nslkdd_and_proportional_telemetry_metrics():
         counts[s["attack_type"]] = counts.get(s["attack_type"], 0) + 1
     assert len(set(counts.values())) > 1
 
-    nsl_metrics = _evaluate_csv_live("nslkdd")
-    assert nsl_metrics["total_flows"] == 1500
-    assert nsl_metrics["accuracy_pct"] > 90.0
+    bf_metrics = _evaluate_csv_live("brute_force")
+    assert bf_metrics["total_flows"] > 1000
+    assert bf_metrics["accuracy_pct"] > 95.0
 
 
 @pytest.mark.asyncio
