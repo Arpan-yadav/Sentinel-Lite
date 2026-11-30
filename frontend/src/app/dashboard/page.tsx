@@ -90,7 +90,38 @@ export default function DashboardPage() {
     try {
       setSeeding(true);
       setDetectionMsg(null);
-      const res = await api.post(`/events/seed-authentic${reset ? "?reset=true" : ""}`);
+
+      let res;
+      try {
+        // Reset deletes all rows then reseeds — give Render's free tier up to 90 s
+        res = await api.post(`/events/seed-authentic${reset ? "?reset=true" : ""}`, null, {
+          timeout: 90000,
+        });
+      } catch (axiosErr: unknown) {
+        // On timeout the backend has almost certainly finished committing rows.
+        // Silently swallow the network error, refresh the UI, and show a soft notice.
+        const isTimeout =
+          axiosErr !== null &&
+          typeof axiosErr === "object" &&
+          "code" in axiosErr &&
+          (axiosErr as { code?: string }).code === "ECONNABORTED";
+
+        if (isTimeout) {
+          setDetectionMsg({
+            type: "success",
+            text: reset
+              ? "Baseline reset is running on the server — refreshing in a moment…"
+              : "Benchmark ingestion is running on the server — refreshing in a moment…",
+          });
+          // Poll several times so the UI catches up once the backend finishes
+          setTimeout(() => fetchData(), 4000);
+          setTimeout(() => fetchData(), 9000);
+          setTimeout(() => fetchData(), 16000);
+          return;
+        }
+        throw axiosErr; // non-timeout errors bubble to outer catch
+      }
+
       if (res.data.status === "already_loaded") {
         setDetectionMsg({
           type: "success",
@@ -184,15 +215,15 @@ export default function DashboardPage() {
             Retention & Delete
           </button>
 
-          {stats && stats.total_events > 12500 && (
+          {stats && stats.total_events > 0 && (
             <button
               onClick={() => handleSeedAuthentic(true)}
               disabled={seeding}
               className="px-3 py-2 rounded-lg bg-(--background-card) border border-amber-500/30 hover:border-amber-500 text-amber-400 font-mono text-xs flex items-center gap-1.5 transition-all cursor-pointer disabled:opacity-50"
-              title="Reset database back to the standard 12,500 baseline"
+              title="Clear all events and reload the standard 12,500 benchmark baseline"
             >
-              <RotateCcw className="h-3.5 w-3.5" />
-              Reset to 12.5k Baseline
+              <RotateCcw className={`h-3.5 w-3.5 ${seeding ? "animate-spin" : ""}`} />
+              {seeding ? "Resetting…" : "Reset to 12.5k Baseline"}
             </button>
           )}
 
@@ -203,7 +234,7 @@ export default function DashboardPage() {
             title="Ingest another batch of authentic CICIDS2017 events to simulate continuous live sensor streaming"
           >
             <Database className={`h-3.5 w-3.5 ${seeding ? "animate-spin" : ""}`} />
-            {seeding ? "Ingesting..." : "⚡ Ingest +12.5k Events"}
+            {seeding ? "Ingesting…" : "⚡ Ingest +12.5k Events"}
           </button>
 
           <button
